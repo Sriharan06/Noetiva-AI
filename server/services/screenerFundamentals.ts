@@ -26,7 +26,10 @@ function stripHtml(html: string): string {
 
 function parseNum(raw: string | undefined): number | null {
   if (!raw) return null;
-  const cleaned = raw.replace(/[₹,%+\s]/g, '').replace(/,/g, '').trim();
+  const cleaned = raw
+    .replace(/[₹,%+\s]/g, '')
+    .replace(/(?:crores?|cr)\.?$/i, '')
+    .trim();
   if (!cleaned || cleaned === '-' || cleaned === '—' || cleaned.toLowerCase() === 'na') {
     return null;
   }
