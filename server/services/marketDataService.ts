@@ -512,10 +512,14 @@ export async function getStockQuote(
         ? meta.chartPreviousClose
         : typeof meta.previousClose === 'number'
         ? meta.previousClose
+        : currentPrice !== null && typeof meta.fulldayChange === 'number'
+        ? Number((currentPrice - meta.fulldayChange).toFixed(2))
+        : currentPrice !== null &&
+          typeof meta.regularMarketChangePercent === 'number' &&
+          1 + meta.regularMarketChangePercent / 100 !== 0
+        ? Number((currentPrice / (1 + meta.regularMarketChangePercent / 100)).toFixed(2))
         : closes.length > 1
         ? closes[closes.length - 2]
-        : typeof meta.chartPreviousClose === 'number'
-        ? meta.chartPreviousClose
         : null;
 
     let priceChange =

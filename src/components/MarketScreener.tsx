@@ -128,6 +128,14 @@ export default function MarketScreener({ onSelectSymbol }: MarketScreenerProps) 
     return () => window.clearInterval(timer);
   }, [items, fetchQuotesForSymbols]);
 
+  const visibleQuotes = items
+    .map((i) => quotes[i.nseSymbol])
+    .filter((q): q is BatchQuoteSummary => Boolean(q));
+  const anyLiveFeed = visibleQuotes.some((q) =>
+    q.freshnessLabel.toLowerCase().includes('live')
+  );
+  const sampleCloseDate = visibleQuotes.find((q) => q.tradingDateIst)?.tradingDateIst || null;
+
   const startIdx = totalFiltered === 0 ? 0 : (page - 1) * limit + 1;
   const endIdx = Math.min(totalFiltered, page * limit);
 
@@ -140,10 +148,16 @@ export default function MarketScreener({ onSelectSymbol }: MarketScreenerProps) 
               <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
                 NSE & BSE Live Market Screener
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live Quotes{lastSyncedIst ? ` · ${lastSyncedIst} IST` : ''}
-              </span>
+              {visibleQuotes.length === 0 || anyLiveFeed ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Live Market{lastSyncedIst ? ` · ${lastSyncedIst} IST` : ''}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
+                  Official Market Close{sampleCloseDate ? ` · ${sampleCloseDate}` : ''}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
               Browse all {nifty500Count > 0 ? nifty500Count : '500+'} Nifty 500 constituents or all{' '}
