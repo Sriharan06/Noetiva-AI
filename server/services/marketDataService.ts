@@ -920,14 +920,68 @@ export async function getRawFundamentalsAndStatements(
   });
 }
 
-export async function getStockNews(listing: IndianCompanyListing): Promise<
-  Array<{
-    title: string;
-    publisher: string;
-    link: string;
-    publishedAtIso: string;
-  }>
-> {
+function decodeXmlText(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchGoogleNewsRss(
+  listing: IndianCompanyListing
+): Promise<Array<{ title: string; publisher: string; link: string; publishedAtIso: string }>> {
+  const queryName = listing.shortName || listing.companyName;
+  const query = `"${queryName}" ${listing.nseSymbol} stock`;
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  try {
+    const res = await fetchWithRetry(
+      url,
+      { headers: { Accept: 'application/rss+xml, application/xml, text/xml' } },
+      1,
+      4500
+    );
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items: Array<{ title: string; publisher: string; link: string; publishedAtIso: string }> = [];
+    for (const itemMatch of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
+      if (items.length >= 6) break;
+      const block = itemMatch[1];
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+      const pubDateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+      const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+      let title = titleMatch ? decodeXmlText(titleMatch[1]) : '';
+      const link = linkMatch ? decodeXmlText(linkMatch[1]) : '';
+      const publisher = sourceMatch ? decodeXmlText(sourceMatch[1]) : 'Google News India';
+      if (sourceMatch && publisher && title.endsWith(` - ${publisher}`)) {
+        title = title.slice(0, -(` - ${publisher}`).length).trim();
+      }
+      if (!title || !link) continue;
+      const parsedDate = pubDateMatch ? Date.parse(decodeXmlText(pubDateMatch[1])) : NaN;
+      items.push({
+        title,
+        publisher: publisher || 'Google News India',
+        link,
+        publishedAtIso: Number.isFinite(parsedDate)
+          ? new Date(parsedDate).toISOString()
+          : new Date().toISOString(),
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function getStockNews(
+  listing: IndianCompanyListing
+): Promise<Array<{ title: string; publisher: string; link: string; publishedAtIso: string }>> {
   const cacheKey = `news:${listing.nseSymbol}`;
   const cached = marketCache.get<
     Array<{ title: string; publisher: string; link: string; publishedAtIso: string }>
@@ -942,36 +996,39 @@ export async function getStockNews(listing: IndianCompanyListing): Promise<
     }
   }
 
+  let items: Array<{ title: string; publisher: string; link: string; publishedAtIso: string }> = [];
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+    `${listing.nseSymbol}.NS`
+  )}&newsCount=6&quotesCount=0`;
+
   try {
-    const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
-      `${listing.nseSymbol}.NS`
-    )}&newsCount=6&quotesCount=0`;
     const res = await fetchWithRetry(url, {}, 1, 3500);
-    if (!res.ok) return [];
-    const data = (await res.json()) as {
-      news?: Array<{
-        title?: string;
-        publisher?: string;
-        link?: string;
-        providerPublishTime?: number;
-      }>;
-    };
-    const items = (data.news || [])
-      .filter((n) => n.title && n.link)
-      .slice(0, 6)
-      .map((n) => ({
-        title: n.title as string,
-        publisher: n.publisher || 'Financial Wire',
-        link: n.link as string,
-        publishedAtIso: n.providerPublishTime
-          ? new Date(n.providerPublishTime * 1000).toISOString()
-          : new Date().toISOString(),
-      }));
-    marketCache.set(cacheKey, items, CACHE_TTL.NEWS);
-    return items;
+    if (res.ok) {
+      const data: any = await res.json();
+      items = (data.news || [])
+        .filter((n: any) => n.title && n.link)
+        .slice(0, 6)
+        .map((n: any) => ({
+          title: n.title,
+          publisher: n.publisher || 'Financial Wire',
+          link: n.link,
+          publishedAtIso: n.providerPublishTime
+            ? new Date(n.providerPublishTime * 1000).toISOString()
+            : new Date().toISOString(),
+        }));
+    }
   } catch {
-    return [];
+    // Fall through to Google News RSS
   }
+
+  if (items.length === 0) {
+    items = await fetchGoogleNewsRss(listing);
+  }
+
+  if (items.length > 0) {
+    marketCache.set(cacheKey, items, CACHE_TTL.NEWS);
+  }
+  return items;
 }
 
 export async function getIndianMarketIndices(): Promise<
@@ -1060,3 +1117,4 @@ export async function getIndianMarketIndices(): Promise<
   marketCache.set(cacheKey, results, 300);
   return results;
 }
+
