@@ -309,7 +309,8 @@ function getRangeLimitationNote(range: string, bars: OHLCVBar[]): string | null 
 }
 
 async function fetchYahooChartQuote(
-  targetYahooSymbol: string
+  targetYahooSymbol: string,
+  preferFast5d = false
 ): Promise<{
   meta: Record<string, unknown>;
   closes: number[];
@@ -320,31 +321,33 @@ async function fetchYahooChartQuote(
   let closes: number[] = [];
   let used1d = false;
 
-  try {
-    const liveUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-      targetYahooSymbol
-    )}?range=1d&interval=1m`;
-    const liveRes = await fetchWithRetry(liveUrl, {}, 1, 4000);
-    if (liveRes.ok) {
-      const liveJson = (await liveRes.json()) as {
-        chart?: {
-          result?: Array<{
-            meta?: Record<string, unknown>;
-            indicators?: { quote?: Array<{ close?: Array<number | null> }> };
-          }>;
+  if (!preferFast5d) {
+    try {
+      const liveUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+        targetYahooSymbol
+      )}?range=1d&interval=1m`;
+      const liveRes = await fetchWithRetry(liveUrl, {}, 1, 4000);
+      if (liveRes.ok) {
+        const liveJson = (await liveRes.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: Record<string, unknown>;
+              indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+            }>;
+          };
         };
-      };
-      const liveResult = liveJson.chart?.result?.[0];
-      if (liveResult?.meta && typeof liveResult.meta.regularMarketPrice === 'number') {
-        meta = liveResult.meta;
-        closes = (liveResult.indicators?.quote?.[0]?.close || []).filter(
-          (c): c is number => typeof c === 'number' && Number.isFinite(c)
-        );
-        used1d = true;
+        const liveResult = liveJson.chart?.result?.[0];
+        if (liveResult?.meta && typeof liveResult.meta.regularMarketPrice === 'number') {
+          meta = liveResult.meta;
+          closes = (liveResult.indicators?.quote?.[0]?.close || []).filter(
+            (c): c is number => typeof c === 'number' && Number.isFinite(c)
+          );
+          used1d = true;
+        }
       }
+    } catch {
+      // Fallback to 5d daily endpoint below
     }
-  } catch {
-    // Fallback to 5d daily endpoint below
   }
 
   if (!used1d) {
@@ -352,7 +355,7 @@ async function fetchYahooChartQuote(
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
         targetYahooSymbol
       )}?range=5d&interval=1d`;
-      const res = await fetchWithRetry(url, {}, 1, 4000);
+      const res = await fetchWithRetry(url, {}, 2, 4500);
       if (res.ok) {
         const json = (await res.json()) as {
           chart?: {
@@ -387,7 +390,8 @@ async function fetchYahooChartQuote(
 export async function getStockQuote(
   listing: IndianCompanyListing,
   exchange: 'NSE' | 'BSE' = 'NSE',
-  forceRefresh = false
+  forceRefresh = false,
+  preferFast5d = false
 ): Promise<StockQuote> {
   const suffix = exchange === 'BSE' ? '.BO' : '.NS';
   const yahooSymbol = `${listing.nseSymbol}${suffix}`;
@@ -395,7 +399,7 @@ export async function getStockQuote(
 
   if (!forceRefresh) {
     const cached = marketCache.get<StockQuote>(cacheKey);
-    if (cached) {
+    if (cached && cached.value.currentPrice !== null) {
       const wasLive = cached.value.freshness.freshnessLabel.startsWith('Live');
       return {
         ...cached.value,
@@ -412,7 +416,7 @@ export async function getStockQuote(
 
   return withSingleFlight(forceRefresh ? `${cacheKey}:refresh` : cacheKey, async () => {
     let resolvedExchange: 'NSE' | 'BSE' = exchange;
-    let chart = await fetchYahooChartQuote(yahooSymbol);
+    let chart = await fetchYahooChartQuote(yahooSymbol, preferFast5d);
 
     if (chart.currentPrice === null && exchange === 'NSE') {
       const bseTargets = [`${listing.nseSymbol}.BO`];
@@ -420,7 +424,7 @@ export async function getStockQuote(
         bseTargets.push(`${listing.bseCode}.BO`);
       }
       for (const bseSym of bseTargets) {
-        const bseChart = await fetchYahooChartQuote(bseSym);
+        const bseChart = await fetchYahooChartQuote(bseSym, preferFast5d);
         if (bseChart.currentPrice !== null) {
           chart = bseChart;
           resolvedExchange = 'BSE';
@@ -465,6 +469,39 @@ export async function getStockQuote(
         };
         marketCache.set(cacheKey, avQuoteObj, CACHE_TTL.QUOTE);
         return avQuoteObj;
+      }
+    }
+
+    if (currentPrice === null) {
+      const screener = await fetchScreenerFundamentals(listing);
+      if (screener?.fundamentals.currentPrice !== null && screener?.fundamentals.currentPrice !== undefined) {
+        const scrQuoteObj: StockQuote = {
+          symbol: listing.nseSymbol,
+          bseCode: listing.bseCode,
+          companyName: listing.companyName,
+          exchange: resolvedExchange,
+          currency: 'INR',
+          currentPrice: screener.fundamentals.currentPrice,
+          previousClose: null,
+          priceChange: null,
+          percentChange: null,
+          dayHigh: null,
+          dayLow: null,
+          fiftyTwoWeekHigh: screener.fundamentals.fiftyTwoWeekHigh,
+          fiftyTwoWeekLow: screener.fundamentals.fiftyTwoWeekLow,
+          volume: null,
+          marketCap: screener.fundamentals.marketCap,
+          freshness: buildFreshnessMetadata({
+            provider: 'Screener.in (NSE/BSE)',
+            fallbackUsed: true,
+            tradingTimestampUnix: null,
+            cacheHit: false,
+            cacheTtlSeconds: CACHE_TTL.QUOTE,
+            marketState: null,
+          }),
+        };
+        marketCache.set(cacheKey, scrQuoteObj, CACHE_TTL.QUOTE);
+        return scrQuoteObj;
       }
     }
 
@@ -525,9 +562,41 @@ export async function getStockQuote(
       }),
     };
 
-    marketCache.set(cacheKey, quoteObj, CACHE_TTL.QUOTE);
+    if (quoteObj.currentPrice !== null) {
+      marketCache.set(cacheKey, quoteObj, CACHE_TTL.QUOTE);
+    }
     return quoteObj;
   });
+}
+
+/**
+ * Fetches live quotes for a batch of listings with bounded concurrency to prevent upstream throttling.
+ */
+export async function getBatchStockQuotes(
+  listings: IndianCompanyListing[],
+  forceRefresh = false,
+  concurrency = 6
+): Promise<Map<string, StockQuote>> {
+  const results = new Map<string, StockQuote>();
+  let index = 0;
+
+  const worker = async () => {
+    while (index < listings.length) {
+      const current = listings[index++];
+      const ex: 'NSE' | 'BSE' = current.exchangeSupported.includes('NSE') ? 'NSE' : 'BSE';
+      try {
+        const quote = await getStockQuote(current, ex, forceRefresh, true);
+        results.set(current.nseSymbol, quote);
+      } catch {
+        // Leave unset if individual fetch fails
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, Math.max(1, listings.length)) }, () => worker())
+  );
+  return results;
 }
 
 function mergeFundamentalPayloads(

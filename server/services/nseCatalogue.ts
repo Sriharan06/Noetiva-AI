@@ -12,7 +12,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'IT Consulting & Software Services',
     website: 'https://www.wipro.com',
     faceValue: 2,
-    peers: ['TCS', 'INFY', 'HCLTECH', 'TECHM', 'LTIM'],
+    peers: ['TCS', 'INFY', 'HCLTECH', 'TECHM', 'LTM'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -25,7 +25,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'IT Consulting & Software Services',
     website: 'https://www.tcs.com',
     faceValue: 1,
-    peers: ['INFY', 'HCLTECH', 'WIPRO', 'TECHM', 'LTIM'],
+    peers: ['INFY', 'HCLTECH', 'WIPRO', 'TECHM', 'LTM'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -38,7 +38,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'IT Consulting & Software Services',
     website: 'https://www.infosys.com',
     faceValue: 5,
-    peers: ['TCS', 'HCLTECH', 'WIPRO', 'TECHM', 'LTIM'],
+    peers: ['TCS', 'HCLTECH', 'WIPRO', 'TECHM', 'LTM'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -51,7 +51,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'IT Consulting & Software Services',
     website: 'https://www.hcltech.com',
     faceValue: 2,
-    peers: ['TCS', 'INFY', 'WIPRO', 'TECHM', 'LTIM'],
+    peers: ['TCS', 'INFY', 'WIPRO', 'TECHM', 'LTM'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -64,11 +64,11 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'IT Consulting & Software Services',
     website: 'https://www.techmahindra.com',
     faceValue: 5,
-    peers: ['TCS', 'INFY', 'HCLTECH', 'WIPRO', 'LTIM'],
+    peers: ['TCS', 'INFY', 'HCLTECH', 'WIPRO', 'LTM'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
-    nseSymbol: 'LTIM',
+    nseSymbol: 'LTM',
     bseCode: '540005',
     isin: 'INE214T01019',
     companyName: 'LTIMindtree Limited',
@@ -524,6 +524,8 @@ const BRAND_ALIASES: Record<string, string[]> = {
   firstcry: ['FIRSTCRY'],
   'tata motors': ['TMPV', 'TMCV'],
   tatamotors: ['TMPV', 'TMCV'],
+  ltim: ['LTM'],
+  ltimindtree: ['LTM'],
 };
 
 function mapIndustryToSector(rawIndustryOrSector: string): IndianCompanyListing['sector'] {

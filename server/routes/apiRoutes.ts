@@ -9,6 +9,7 @@ import {
   getCachedGeminiExplanation,
 } from '../services/geminiService.ts';
 import {
+  getBatchStockQuotes,
   getIndianMarketIndices,
   getRawFundamentalsAndStatements,
   getStockHistory,
@@ -234,36 +235,40 @@ apiRouter.get('/market/quotes', async (req, res) => {
       .filter(Boolean)
       .slice(0, 50);
 
+    const listings = symbols
+      .map((sym) => ({ sym, listing: getListingBySymbol(sym) }))
+      .filter((entry): entry is { sym: string; listing: NonNullable<typeof entry.listing> } =>
+        Boolean(entry.listing)
+      );
+
     const forceRefresh = req.query.refresh === '1';
-    const entries = await Promise.all(
-      symbols.map(async (sym) => {
-        const listing = getListingBySymbol(sym);
-        if (!listing) return [sym, null] as const;
-        const ex: 'NSE' | 'BSE' = listing.exchangeSupported.includes('NSE') ? 'NSE' : 'BSE';
-        try {
-          const quote = await getStockQuote(listing, ex, forceRefresh);
-          return [
-            sym,
-            {
-              currentPrice: quote.currentPrice,
-              priceChange: quote.priceChange,
-              percentChange: quote.percentChange,
-              previousClose: quote.previousClose,
-              exchange: quote.exchange,
-              tradingDateIst: quote.freshness.tradingDateIst,
-              freshnessLabel: quote.freshness.freshnessLabel,
-              provider: quote.freshness.provider,
-            },
-          ] as const;
-        } catch {
-          return [sym, null] as const;
-        }
-      })
+    const quoteMap = await getBatchStockQuotes(
+      listings.map((l) => l.listing),
+      forceRefresh,
+      6
     );
+
+    const payload: Record<string, unknown> = {};
+    for (const sym of symbols) {
+      const listing = getListingBySymbol(sym);
+      const quote = listing ? quoteMap.get(listing.nseSymbol) : undefined;
+      payload[sym] = quote
+        ? {
+            currentPrice: quote.currentPrice,
+            priceChange: quote.priceChange,
+            percentChange: quote.percentChange,
+            previousClose: quote.previousClose,
+            exchange: quote.exchange,
+            tradingDateIst: quote.freshness.tradingDateIst,
+            freshnessLabel: quote.freshness.freshnessLabel,
+            provider: quote.freshness.provider,
+          }
+        : null;
+    }
 
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      quotes: Object.fromEntries(entries),
+      quotes: payload,
       fetchedAtIso: new Date().toISOString(),
     });
   } catch (err: any) {
