@@ -22,8 +22,9 @@ export async function getPeerComparison(
   const rows: PeerComparisonRow[] = await Promise.all(
     peerListings.map(async (item): Promise<PeerComparisonRow> => {
       try {
+        const peerExchange: 'NSE' | 'BSE' = item.exchangeSupported.includes('NSE') ? 'NSE' : 'BSE';
         const [quote, fundData] = await Promise.all([
-          getStockQuote(item, 'NSE'),
+          getStockQuote(item, peerExchange),
           getRawFundamentalsAndStatements(item),
         ]);
         const f = fundData.fundamentals;

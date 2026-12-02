@@ -967,8 +967,20 @@ export async function validateIndianListingAsync(rawSymbolOrCode: string): Promi
     return { valid: true, listing: existing };
   }
 
+  const aliasTargets = BRAND_ALIASES[cleaned.toLowerCase()];
+  if (aliasTargets) {
+    for (const sym of aliasTargets) {
+      const aliased = getListingBySymbol(sym);
+      if (aliased) {
+        return { valid: true, listing: aliased };
+      }
+    }
+  }
+
   // Layer 3: Verify live against Yahoo Finance NSE/BSE Indian exchanges
-  const liveMatches = await lookupYahooIndianListings(cleaned);
+  const liveMatches = await lookupYahooIndianListings(
+    /^\d{5,6}$/.test(cleaned) ? `${cleaned}.BO` : cleaned
+  );
   const exact =
     liveMatches.find((m) => m.nseSymbol === cleaned || m.bseCode === cleaned) ||
     (liveMatches.length === 1 && liveMatches[0].nseSymbol.startsWith(cleaned)

@@ -106,10 +106,13 @@ async function buildCompleteAnalysis(
   }
 
   const listing = validation.listing;
+  const primaryExchange: 'NSE' | 'BSE' = listing.exchangeSupported.includes('NSE')
+    ? 'NSE'
+    : 'BSE';
 
   const [histResult, quote, fundData, peers, news] = await Promise.all([
-    getStockHistory(listing, '1y', 'NSE'),
-    getStockQuote(listing, 'NSE', Boolean(options?.forceRefresh)),
+    getStockHistory(listing, '1y', primaryExchange),
+    getStockQuote(listing, primaryExchange, Boolean(options?.forceRefresh)),
     getRawFundamentalsAndStatements(listing),
     withSoftTimeout(getPeerComparison(listing), [], 3500),
     withSoftTimeout(getStockNews(listing), [], 2500),

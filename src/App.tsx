@@ -21,8 +21,8 @@ interface PageHistoryItem {
 }
 
 const HISTORY_STORAGE_KEY = 'noetiva_analysis_history_v1';
-const CLIENT_CACHE_TTL_MS = 15_000;
-const LIVE_POLL_INTERVAL_MS = 15_000;
+const CLIENT_CACHE_TTL_MS = 10_000;
+const LIVE_POLL_INTERVAL_MS = 10_000;
 
 function loadStoredHistory(): HistoricalAnalysisRecord[] {
   try {
