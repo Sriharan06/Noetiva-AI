@@ -1,3 +1,4 @@
+import MarketScreener from '../components/MarketScreener.tsx';
 import SearchBar from '../components/SearchBar.tsx';
 import { NavSection } from '../types/stock.ts';
 
@@ -8,10 +9,10 @@ interface HomePageProps {
 
 export default function HomePage({ onSelectSymbol }: HomePageProps) {
   return (
-    <div className="flex min-h-[calc(100vh-14rem)] flex-col items-center justify-center px-2 py-12">
-      <div className="w-full max-w-2xl text-center">
+    <div className="space-y-8 py-4">
+      <div className="mx-auto w-full max-w-2xl text-center pt-4">
         <div className="text-xs font-semibold text-blue-600">
-          NSE & BSE Indian Equity Research
+          NSE &amp; BSE Indian Equity Research
         </div>
 
         <h1 className="mt-3 font-display text-4xl sm:text-5xl font-bold tracking-tight text-slate-900">
@@ -26,7 +27,8 @@ export default function HomePage({ onSelectSymbol }: HomePageProps) {
           <SearchBar onSelectSymbol={onSelectSymbol} />
         </div>
       </div>
+
+      <MarketScreener onSelectSymbol={onSelectSymbol} />
     </div>
   );
 }
-
