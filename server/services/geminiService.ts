@@ -229,47 +229,67 @@ CRITICAL RULES:
       },
     };
 
-    const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
-      const currentModel = modelsToTry[attempt];
-      try {
-        const response = await ai.models.generateContent({
-          ...requestPayload,
-          model: currentModel,
-        });
-        const rawText = cleanJsonResponse(response.text ?? '{}');
-        const parsed = JSON.parse(rawText);
-        const payload: GeminiExplanationPayload = {
-          available: true,
-          model: currentModel,
-          generatedAtIso,
-          sections: parsed,
-        };
-        marketCache.set(cacheKey, payload, CACHE_TTL.AI_EXPLANATION);
-        return payload;
-      } catch (err: any) {
-        lastError = err;
-        const status = err?.status;
-        if (attempt === 0 && (!status || status >= 500 || status === 429)) {
-          await new Promise((resolve) => setTimeout(resolve, 400));
-          continue;
-        }
-        break;
+    const modelsToTry = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
+  ];
+  const baseConfig = {
+    systemInstruction: requestPayload.config.systemInstruction,
+    responseMimeType: requestPayload.config.responseMimeType,
+    responseSchema: requestPayload.config.responseSchema,
+  };
+  let lastError: unknown = null;
+  let lastModel = modelsToTry[0];
+  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
+    const currentModel = modelsToTry[attempt];
+    lastModel = currentModel;
+    const useThinkingLevel =
+      currentModel.startsWith('gemini-3') || currentModel.startsWith('gemini-4');
+    try {
+      const response = await ai.models.generateContent({
+        model: currentModel,
+        contents: requestPayload.contents,
+        config: useThinkingLevel
+          ? { ...baseConfig, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : baseConfig,
+      });
+      const rawText = cleanJsonResponse(response.text ?? '{}');
+      const parsed = JSON.parse(rawText);
+      const payload: GeminiExplanationPayload = {
+        available: true,
+        model: currentModel,
+        generatedAtIso,
+        sections: parsed,
+      };
+      marketCache.set(cacheKey, payload, CACHE_TTL.AI_EXPLANATION);
+      return payload;
+    } catch (err: any) {
+      lastError = err;
+      const status = err?.status;
+      if (
+        attempt < modelsToTry.length - 1 &&
+        (!status || status >= 500 || status === 429 || status === 404)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
       }
+      break;
     }
+  }
 
-    console.error('Gemini explanation error:', (lastError as any)?.message || lastError);
-    return {
-      available: false,
-      model,
-      generatedAtIso,
-      error: formatGeminiError(lastError),
-    };
+  console.error('Gemini explanation error:', (lastError as any)?.message || lastError);
+  return {
+    available: false,
+    model: lastModel,
+    generatedAtIso,
+    error: formatGeminiError(lastError),
+  };
   })().finally(() => {
     inflightAiRequests.delete(cacheKey);
   });
 
   inflightAiRequests.set(cacheKey, run);
   return run;
-}
+            }
