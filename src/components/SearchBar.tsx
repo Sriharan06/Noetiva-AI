@@ -2,7 +2,7 @@ import { AlertCircle, Search } from 'lucide-react';
 import { KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { searchIndianListings } from '../../server/services/nseCatalogue.ts';
 import { api } from '../services/api.ts';
-import { IndianCompanyListing } from '../types/stock.ts';
+import { BatchQuoteSummary, IndianCompanyListing } from '../types/stock.ts';
 
 interface SearchBarProps {
   onSelectSymbol: (symbol: string) => void;
@@ -34,6 +34,7 @@ export default function SearchBar({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [resultQuotes, setResultQuotes] = useState<Record<string, BatchQuoteSummary | null>>({});
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -100,6 +101,21 @@ export default function SearchBar({
       controller.abort();
     };
   }, [query]);
+
+  useEffect(() => {
+    if (!open || results.length === 0) return;
+    const topSymbols = results.slice(0, 10).map((r) => r.nseSymbol);
+    const controller = new AbortController();
+    api
+      .getBatchQuotes(topSymbols, false, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && res?.quotes) {
+          setResultQuotes((prev) => ({ ...prev, ...res.quotes }));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, results]);
 
   const choose = (symbol: string) => {
     setOpen(false);
@@ -220,7 +236,38 @@ export default function SearchBar({
                       </div>
                     </div>
                     <div className="shrink-0 text-right font-mono text-xs tabular-nums">
-                      <div className="font-semibold text-blue-600">{item.nseSymbol}</div>
+                      <div className="flex items-center justify-end gap-2">
+                        {(() => {
+                          const q = resultQuotes[item.nseSymbol];
+                          if (q?.currentPrice === null || q?.currentPrice === undefined) {
+                            return null;
+                          }
+                          const pct = q.percentChange;
+                          return (
+                            <span className="text-slate-800 font-semibold">
+                              ₹{q.currentPrice.toLocaleString('en-IN', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                              {pct !== null && (
+                                <span
+                                  className={`ml-1 text-[11px] ${
+                                    pct > 0
+                                      ? 'text-emerald-600'
+                                      : pct < 0
+                                      ? 'text-rose-600'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
+                                  ({pct > 0 ? '+' : ''}
+                                  {pct.toFixed(2)}%)
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()}
+                        <span className="font-semibold text-blue-600">{item.nseSymbol}</span>
+                      </div>
                       <div className="text-slate-500">
                         {item.bseCode ? `BSE ${item.bseCode}` : 'NSE Equity'}
                       </div>
