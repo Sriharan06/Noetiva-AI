@@ -161,6 +161,102 @@ export async function getStockHistory(
   }
 
   return withSingleFlight(cacheKey, async () => {
+    const fetchRange = safeRange === '3y' ? '5y' : safeRange;
+    const interval = safeRange === '10y' || safeRange === 'max' ? '1wk' : '1d';
+
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+      yahooSymbol
+    )}?range=${fetchRange}&interval=${interval}&includeAdjustedClose=true`;
+
+    try {
+      const res = await fetchWithRetry(url);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: Record<string, unknown>;
+              timestamp?: number[];
+              indicators?: {
+                quote?: Array<{
+                  open?: Array<number | null>;
+                  high?: Array<number | null>;
+                  low?: Array<number | null>;
+                  close?: Array<number | null>;
+                  volume?: Array<number | null>;
+                }>;
+                adjclose?: Array<{ adjclose?: Array<number | null> }>;
+              };
+            }>;
+            error?: { description?: string };
+          };
+        };
+
+        const result = json.chart?.result?.[0];
+        if (result?.timestamp && result.indicators?.quote?.[0]) {
+          const timestamps = result.timestamp;
+          const quote = result.indicators.quote[0];
+          const adj = result.indicators.adjclose?.[0]?.adjclose;
+
+          let bars: OHLCVBar[] = [];
+          for (let i = 0; i < timestamps.length; i++) {
+            const close = quote.close?.[i];
+            const open = quote.open?.[i];
+            const high = quote.high?.[i];
+            const low = quote.low?.[i];
+            const volume = quote.volume?.[i];
+
+            if (
+              close === null ||
+              close === undefined ||
+              open === null ||
+              open === undefined ||
+              high === null ||
+              high === undefined ||
+              low === null ||
+              low === undefined
+            ) {
+              continue;
+            }
+
+            const ts = timestamps[i];
+            const date = new Date(ts * 1000).toISOString().slice(0, 10);
+            bars.push({
+              date,
+              timestamp: ts,
+              open: Number(open.toFixed(2)),
+              high: Number(high.toFixed(2)),
+              low: Number(low.toFixed(2)),
+              close: Number(close.toFixed(2)),
+              volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : 0,
+              adjClose: typeof adj?.[i] === 'number' ? Number((adj[i] as number).toFixed(2)) : undefined,
+            });
+          }
+
+          if (safeRange === '3y' && bars.length > 0) {
+            const threeYearsAgo = Date.now() / 1000 - 3 * 365.25 * 86400;
+            bars = bars.filter((b) => b.timestamp >= threeYearsAgo);
+          }
+
+          if (bars.length > 0) {
+            const provider = `Yahoo Finance (${exchange} Market Feed)`;
+            const meta = result.meta || {};
+            marketCache.set(cacheKey, { bars, meta, provider }, CACHE_TTL.HISTORY);
+
+            return {
+              bars,
+              meta,
+              requestedRange: safeRange,
+              rangeNote: getRangeLimitationNote(safeRange, bars),
+              provider,
+              cacheHit: false,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to Alpha Vantage historical series below
+    }
+
     if (isAlphaVantageAvailable()) {
       const avBars = await fetchAlphaVantageDailyHistory(listing.nseSymbol, safeRange);
       if (avBars && avBars.length >= 10) {
@@ -182,101 +278,7 @@ export async function getStockHistory(
       }
     }
 
-    const fetchRange = safeRange === '3y' ? '5y' : safeRange;
-    const interval = safeRange === '10y' || safeRange === 'max' ? '1wk' : '1d';
-
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-      yahooSymbol
-    )}?range=${fetchRange}&interval=${interval}&includeAdjustedClose=true`;
-
-    const res = await fetchWithRetry(url);
-    if (!res.ok) {
-      throw new Error(`Unable to load historical market data for ${yahooSymbol}`);
-    }
-
-    const json = (await res.json()) as {
-      chart?: {
-        result?: Array<{
-          meta?: Record<string, unknown>;
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{
-              open?: Array<number | null>;
-              high?: Array<number | null>;
-              low?: Array<number | null>;
-              close?: Array<number | null>;
-              volume?: Array<number | null>;
-            }>;
-            adjclose?: Array<{ adjclose?: Array<number | null> }>;
-          };
-        }>;
-        error?: { description?: string };
-      };
-    };
-
-    const result = json.chart?.result?.[0];
-    if (!result || !result.timestamp || !result.indicators?.quote?.[0]) {
-      throw new Error(
-        json.chart?.error?.description || `No verified OHLCV data returned for ${yahooSymbol}`
-      );
-    }
-
-    const timestamps = result.timestamp;
-    const quote = result.indicators.quote[0];
-    const adj = result.indicators.adjclose?.[0]?.adjclose;
-
-    let bars: OHLCVBar[] = [];
-    for (let i = 0; i < timestamps.length; i++) {
-      const close = quote.close?.[i];
-      const open = quote.open?.[i];
-      const high = quote.high?.[i];
-      const low = quote.low?.[i];
-      const volume = quote.volume?.[i];
-
-      if (
-        close === null ||
-        close === undefined ||
-        open === null ||
-        open === undefined ||
-        high === null ||
-        high === undefined ||
-        low === null ||
-        low === undefined
-      ) {
-        continue;
-      }
-
-      const ts = timestamps[i];
-      const date = new Date(ts * 1000).toISOString().slice(0, 10);
-      bars.push({
-        date,
-        timestamp: ts,
-        open: Number(open.toFixed(2)),
-        high: Number(high.toFixed(2)),
-        low: Number(low.toFixed(2)),
-        close: Number(close.toFixed(2)),
-        volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : 0,
-        adjClose: typeof adj?.[i] === 'number' ? Number((adj[i] as number).toFixed(2)) : undefined,
-      });
-    }
-
-    if (safeRange === '3y' && bars.length > 0) {
-      const threeYearsAgo = Date.now() / 1000 - 3 * 365.25 * 86400;
-      bars = bars.filter((b) => b.timestamp >= threeYearsAgo);
-    }
-
-    const provider = `Yahoo Finance (${exchange} Market Feed)`;
-    const meta = result.meta || {};
-    marketCache.set(cacheKey, { bars, meta, provider }, CACHE_TTL.HISTORY);
-
-    return {
-      bars,
-      meta,
-      requestedRange: safeRange,
-      rangeNote: getRangeLimitationNote(safeRange, bars),
-      provider,
-      cacheHit: false,
-    };
+    throw new Error(`Unable to load historical market data for ${yahooSymbol}`);
   });
 }
 
@@ -328,42 +330,6 @@ export async function getStockQuote(
   }
 
   return withSingleFlight(forceRefresh ? `${cacheKey}:refresh` : cacheKey, async () => {
-    if (isAlphaVantageAvailable()) {
-      const avQuote = await fetchAlphaVantageQuote(listing.nseSymbol);
-      if (avQuote?.price !== null && avQuote?.price !== undefined) {
-        const tradingTs = avQuote.latestTradingDay
-          ? Math.floor(new Date(`${avQuote.latestTradingDay}T10:00:00Z`).getTime() / 1000)
-          : null;
-        const avQuoteObj: StockQuote = {
-          symbol: listing.nseSymbol,
-          bseCode: listing.bseCode,
-          companyName: listing.companyName,
-          exchange: 'BSE',
-          currency: 'INR',
-          currentPrice: avQuote.price,
-          previousClose: avQuote.previousClose,
-          priceChange: avQuote.change,
-          percentChange: avQuote.changePct,
-          dayHigh: avQuote.dayHigh,
-          dayLow: avQuote.dayLow,
-          fiftyTwoWeekHigh: null,
-          fiftyTwoWeekLow: null,
-          volume: avQuote.volume,
-          marketCap: null,
-          freshness: buildFreshnessMetadata({
-            provider: 'Alpha Vantage API (BSE)',
-            fallbackUsed: false,
-            tradingTimestampUnix: tradingTs,
-            cacheHit: false,
-            cacheTtlSeconds: CACHE_TTL.QUOTE,
-            marketState: null,
-          }),
-        };
-        marketCache.set(cacheKey, avQuoteObj, CACHE_TTL.QUOTE);
-        return avQuoteObj;
-      }
-    }
-
     let meta: Record<string, unknown> = {};
     let closes: number[] = [];
     let used1d = false;
@@ -396,28 +362,34 @@ export async function getStockQuote(
     }
 
     if (!used1d) {
-      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-        yahooSymbol
-      )}?range=5d&interval=1d`;
-      const res = await fetchWithRetry(url, {}, 2, 4500);
-      const json = (await res.json()) as {
-        chart?: {
-          result?: Array<{
-            meta?: Record<string, unknown>;
-            indicators?: {
-              quote?: Array<{
-                close?: Array<number | null>;
+      try {
+        const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+          yahooSymbol
+        )}?range=5d&interval=1d`;
+        const res = await fetchWithRetry(url, {}, 2, 4500);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            chart?: {
+              result?: Array<{
+                meta?: Record<string, unknown>;
+                indicators?: {
+                  quote?: Array<{
+                    close?: Array<number | null>;
+                  }>;
+                };
               }>;
             };
-          }>;
-        };
-      };
+          };
 
-      const result = json.chart?.result?.[0];
-      meta = result?.meta || {};
-      closes = (result?.indicators?.quote?.[0]?.close || []).filter(
-        (c): c is number => typeof c === 'number' && Number.isFinite(c)
-      );
+          const result = json.chart?.result?.[0];
+          meta = result?.meta || {};
+          closes = (result?.indicators?.quote?.[0]?.close || []).filter(
+            (c): c is number => typeof c === 'number' && Number.isFinite(c)
+          );
+        }
+      } catch {
+        // Fallback to Alpha Vantage below
+      }
     }
 
     let currentPrice =
@@ -426,6 +398,42 @@ export async function getStockQuote(
         : closes.length > 0
         ? closes[closes.length - 1]
         : null;
+
+    if (currentPrice === null && isAlphaVantageAvailable()) {
+      const avQuote = await fetchAlphaVantageQuote(listing.nseSymbol);
+      if (avQuote?.price !== null && avQuote?.price !== undefined) {
+        const tradingTs = avQuote.latestTradingDay
+          ? Math.floor(new Date(`${avQuote.latestTradingDay}T10:00:00Z`).getTime() / 1000)
+          : null;
+        const avQuoteObj: StockQuote = {
+          symbol: listing.nseSymbol,
+          bseCode: listing.bseCode,
+          companyName: listing.companyName,
+          exchange: 'BSE',
+          currency: 'INR',
+          currentPrice: avQuote.price,
+          previousClose: avQuote.previousClose,
+          priceChange: avQuote.change,
+          percentChange: avQuote.changePct,
+          dayHigh: avQuote.dayHigh,
+          dayLow: avQuote.dayLow,
+          fiftyTwoWeekHigh: null,
+          fiftyTwoWeekLow: null,
+          volume: avQuote.volume,
+          marketCap: null,
+          freshness: buildFreshnessMetadata({
+            provider: 'Alpha Vantage API (BSE)',
+            fallbackUsed: true,
+            tradingTimestampUnix: tradingTs,
+            cacheHit: false,
+            cacheTtlSeconds: CACHE_TTL.QUOTE,
+            marketState: null,
+          }),
+        };
+        marketCache.set(cacheKey, avQuoteObj, CACHE_TTL.QUOTE);
+        return avQuoteObj;
+      }
+    }
 
     const previousClose =
       typeof meta.regularMarketPreviousClose === 'number'

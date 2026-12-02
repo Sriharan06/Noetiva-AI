@@ -46,7 +46,7 @@ function parseTopRatios(html: string): Map<string, string> {
   for (const liMatch of ulMatch[1].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
     const li = liMatch[1];
     const nameMatch = li.match(/<span\s+class=["'][^"']*\bname\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
-    const valMatch = li.match(/<span\s+class=["'][^"']*\bvalue\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+    const valMatch = li.match(/<span\s+class=["'][^"']*\bvalue\b[^"']*["'][^>]*>([\s\S]*)$/i);
     if (nameMatch && valMatch) {
       const label = stripHtml(nameMatch[1]).toLowerCase();
       const value = stripHtml(valMatch[1]);
@@ -162,8 +162,14 @@ export function parseScreenerHtml(
   if (!hasAnySignal) return null;
 
   const salesCr = getRowValue(pl, ['sales', 'revenue'], latestPlIdx);
-  const opProfitCr = getRowValue(pl, ['operating profit', 'financing profit'], latestPlIdx);
-  const opmRowPct = getRowValue(pl, ['opm %', 'financing margin %'], latestPlIdx);
+  const directOpProfitCr = getRowValue(pl, ['operating profit'], latestPlIdx);
+  const financingProfitCr = getRowValue(pl, ['financing profit'], latestPlIdx);
+  const otherIncomeCr = getRowValue(pl, ['other income'], latestPlIdx);
+  const isBankingLayout = directOpProfitCr === null && financingProfitCr !== null;
+  const opProfitCr = isBankingLayout
+    ? financingProfitCr + (otherIncomeCr ?? 0)
+    : directOpProfitCr;
+  const opmRowPct = getRowValue(pl, ['opm %'], latestPlIdx);
   const interestCr = getRowValue(pl, ['interest'], latestPlIdx);
   const pbtCr = getRowValue(pl, ['profit before tax'], latestPlIdx);
   const netProfitCr = getRowValue(pl, ['net profit'], latestPlIdx);
@@ -185,9 +191,11 @@ export function parseScreenerHtml(
       ? Number((((latestAnnualPatCr - prevAnnualPatCr) / Math.abs(prevAnnualPatCr)) * 100).toFixed(2))
       : null;
 
+  const bankDenominatorCr =
+    isBankingLayout && salesCr !== null ? salesCr + Math.max(0, otherIncomeCr ?? 0) : salesCr;
   const operatingMarginPct =
-    salesCr !== null && salesCr > 0 && opProfitCr !== null
-      ? Number(((opProfitCr / salesCr) * 100).toFixed(2))
+    bankDenominatorCr !== null && bankDenominatorCr > 0 && opProfitCr !== null
+      ? Number(((opProfitCr / bankDenominatorCr) * 100).toFixed(2))
       : opmRowPct;
 
   const netProfitMarginPct =
@@ -235,7 +243,7 @@ export function parseScreenerHtml(
 
   const marketCap = toInr(marketCapCr);
   const totalDebt = toInr(borrowingsCr);
-  const ebitda = opProfitCr !== null && opProfitCr > 0 ? toInr(opProfitCr) : null;
+  const ebitda = !isBankingLayout && opProfitCr !== null && opProfitCr > 0 ? toInr(opProfitCr) : null;
   const evToEbitda =
     marketCap !== null && ebitda !== null && ebitda > 0
       ? Number(((marketCap + (totalDebt ?? 0)) / ebitda).toFixed(2))

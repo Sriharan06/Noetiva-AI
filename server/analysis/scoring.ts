@@ -13,8 +13,8 @@ export const DEFAULT_SCORING_WEIGHTS: ScoringWeights = {
 };
 
 export const DEFAULT_THRESHOLDS: ScoringThresholds = {
-  buyMin: 68,
-  holdMin: 50,
+  buyMin: 65,
+  holdMin: 48,
   minDataCoverage: 55,
 };
 
