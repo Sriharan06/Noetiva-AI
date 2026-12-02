@@ -15,6 +15,7 @@ import {
   isAlphaVantageAvailable,
 } from './alphaVantage.ts';
 import { INDIAN_INDICES } from './nseCatalogue.ts';
+import { fetchScreenerFundamentals } from './screenerFundamentals.ts';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -488,58 +489,67 @@ export async function getStockQuote(
   });
 }
 
-export async function getRawFundamentalsAndStatements(
-  listing: IndianCompanyListing
+function mergeFundamentalPayloads(
+  primary: {
+    fundamentals: RawFundamentals;
+    statements: { annual: FinancialStatementPeriod[]; provider: string };
+  },
+  fallback: {
+    fundamentals: RawFundamentals;
+    statements: { annual: FinancialStatementPeriod[]; provider: string };
+  }
+): {
+  fundamentals: RawFundamentals;
+  statements: { annual: FinancialStatementPeriod[]; provider: string };
+} {
+  const merged = { ...primary.fundamentals };
+  for (const key of Object.keys(merged) as Array<keyof RawFundamentals>) {
+    if (merged[key] === null && fallback.fundamentals[key] !== null) {
+      (merged as Record<string, unknown>)[key] = fallback.fundamentals[key];
+    }
+  }
+  const statements =
+    primary.statements.annual.length >= fallback.statements.annual.length
+      ? primary.statements
+      : fallback.statements;
+  return { fundamentals: merged, statements };
+}
+
+async function fetchYahooFundamentals(
+  listing: IndianCompanyListing,
+  yahooSymbol: string
 ): Promise<{
   fundamentals: RawFundamentals;
   statements: { annual: FinancialStatementPeriod[]; provider: string };
-  cacheHit: boolean;
-}> {
-  const yahooSymbol = `${listing.nseSymbol}.NS`;
-  const cacheKey = `fundamentals:${yahooSymbol}`;
+} | null> {
+  const session = await getYahooCrumbSession();
+  let summaryResult: Record<string, any> | null = null;
 
-  const cached = marketCache.get<{
-    fundamentals: RawFundamentals;
-    statements: { annual: FinancialStatementPeriod[]; provider: string };
-  }>(cacheKey);
+  if (session) {
+    const modules =
+      'summaryDetail,defaultKeyStatistics,financialData,incomeStatementHistory,balanceSheetHistory,cashflowStatementHistory';
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
+      yahooSymbol
+    )}?modules=${modules}&crumb=${encodeURIComponent(session.crumb)}`;
 
-  if (cached) {
-    return { ...cached.value, cacheHit: true };
+    try {
+      const res = await fetchWithRetry(url, { headers: { Cookie: session.cookie } }, 2, 6500);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          quoteSummary?: { result?: Array<Record<string, any>> };
+        };
+        summaryResult = data.quoteSummary?.result?.[0] || null;
+      } else if (res.status === 401) {
+        cachedCrumbSession = null;
+      }
+    } catch {
+      summaryResult = null;
+    }
   }
 
-  return withSingleFlight(cacheKey, async () => {
-    if (isAlphaVantageAvailable()) {
-      const avFundamentals = await fetchAlphaVantageFundamentals(listing);
-      if (avFundamentals) {
-        marketCache.set(cacheKey, avFundamentals, CACHE_TTL.FUNDAMENTALS);
-        return { ...avFundamentals, cacheHit: false };
-      }
-    }
-
-    const session = await getYahooCrumbSession();
-    let summaryResult: Record<string, any> | null = null;
-
-    if (session) {
-      const modules =
-        'summaryDetail,defaultKeyStatistics,financialData,incomeStatementHistory,balanceSheetHistory,cashflowStatementHistory';
-      const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
-        yahooSymbol
-      )}?modules=${modules}&crumb=${encodeURIComponent(session.crumb)}`;
-
-      try {
-        const res = await fetchWithRetry(url, { headers: { Cookie: session.cookie } }, 2, 6500);
-        if (res.ok) {
-          const data = (await res.json()) as {
-            quoteSummary?: { result?: Array<Record<string, any>> };
-          };
-          summaryResult = data.quoteSummary?.result?.[0] || null;
-        } else if (res.status === 401) {
-          cachedCrumbSession = null;
-        }
-      } catch {
-        summaryResult = null;
-      }
-    }
+  if (!summaryResult) {
+    return null;
+  }
 
   const sd = summaryResult?.summaryDetail || {};
   const ks = summaryResult?.defaultKeyStatistics || {};
@@ -692,19 +702,107 @@ export async function getRawFundamentalsAndStatements(
     provider: summaryResult ? 'Yahoo Finance Fundamentals (NSE)' : 'Unavailable',
   };
 
-  const payload = {
+  return {
     fundamentals,
     statements: {
       annual: annualStatements,
-      provider: summaryResult ? 'Yahoo Finance Financial Statements (NSE)' : 'Unavailable',
+      provider: 'Yahoo Finance Financial Statements (NSE)',
     },
   };
+}
 
-    if (summaryResult) {
-      marketCache.set(cacheKey, payload, CACHE_TTL.FUNDAMENTALS);
+export async function getRawFundamentalsAndStatements(
+  listing: IndianCompanyListing
+): Promise<{
+  fundamentals: RawFundamentals;
+  statements: { annual: FinancialStatementPeriod[]; provider: string };
+  cacheHit: boolean;
+}> {
+  const yahooSymbol = `${listing.nseSymbol}.NS`;
+  const cacheKey = `fundamentals:${yahooSymbol}`;
+
+  const cached = marketCache.get<{
+    fundamentals: RawFundamentals;
+    statements: { annual: FinancialStatementPeriod[]; provider: string };
+  }>(cacheKey);
+
+  if (cached) {
+    return { ...cached.value, cacheHit: true };
+  }
+
+  return withSingleFlight(cacheKey, async () => {
+    const [screenerRes, yahooRes] = await Promise.allSettled([
+      fetchScreenerFundamentals(listing),
+      fetchYahooFundamentals(listing, yahooSymbol),
+    ]);
+
+    const screenerPayload = screenerRes.status === 'fulfilled' ? screenerRes.value : null;
+    const yahooPayload = yahooRes.status === 'fulfilled' ? yahooRes.value : null;
+
+    if (screenerPayload && yahooPayload) {
+      const merged = mergeFundamentalPayloads(screenerPayload, yahooPayload);
+      marketCache.set(cacheKey, merged, CACHE_TTL.FUNDAMENTALS);
+      return { ...merged, cacheHit: false };
     }
 
-    return { ...payload, cacheHit: false };
+    if (screenerPayload) {
+      marketCache.set(cacheKey, screenerPayload, CACHE_TTL.FUNDAMENTALS);
+      return { ...screenerPayload, cacheHit: false };
+    }
+
+    if (yahooPayload) {
+      marketCache.set(cacheKey, yahooPayload, CACHE_TTL.FUNDAMENTALS);
+      return { ...yahooPayload, cacheHit: false };
+    }
+
+    if (isAlphaVantageAvailable()) {
+      const avFundamentals = await fetchAlphaVantageFundamentals(listing);
+      if (avFundamentals) {
+        marketCache.set(cacheKey, avFundamentals, CACHE_TTL.FUNDAMENTALS);
+        return { ...avFundamentals, cacheHit: false };
+      }
+    }
+
+    const unavailablePayload = {
+      fundamentals: {
+        marketCap: null,
+        currentPrice: null,
+        fiftyTwoWeekHigh: null,
+        fiftyTwoWeekLow: null,
+        trailingPE: null,
+        forwardPE: null,
+        priceToBook: null,
+        bookValuePerShare: null,
+        dividendYieldPct: null,
+        roePct: null,
+        rocePct: null,
+        debtToEquity: null,
+        currentRatio: null,
+        quickRatio: null,
+        eps: null,
+        revenueGrowthPct: null,
+        netProfitGrowthPct: null,
+        operatingMarginPct: null,
+        netProfitMarginPct: null,
+        interestCoverage: null,
+        freeCashFlow: null,
+        operatingCashFlow: null,
+        totalRevenue: null,
+        totalDebt: null,
+        totalCash: null,
+        ebitda: null,
+        evToEbitda: null,
+        faceValue: listing.faceValue,
+        dataPeriod: 'TTM (Trailing Twelve Months)',
+        provider: 'Unavailable',
+      },
+      statements: {
+        annual: [],
+        provider: 'Unavailable',
+      },
+    };
+
+    return { ...unavailablePayload, cacheHit: false };
   });
 }
 
