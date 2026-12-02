@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: noetiva-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-noetiva}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-noetiva_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-noetiva_ai}
+    ports:
+      - "5432:5432"
+    volumes:
+      - noetiva_pg_data:/var/lib/postgresql/data
+      - ./docs/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-noetiva} -d ${POSTGRES_DB:-noetiva_ai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: noetiva-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - noetiva_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    image: python:3.11-slim
+    container_name: noetiva-fastapi
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    environment:
+      ALPHA_VANTAGE_API_KEY: ${ALPHA_VANTAGE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-noetiva}:${POSTGRES_PASSWORD:-noetiva_pass}@postgres:5432/${POSTGRES_DB:-noetiva_ai}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             uvicorn main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    image: node:22-alpine
+    container_name: noetiva-nextjs
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    command: >
+      sh -c "npm install && npm run dev"
+
+volumes:
+  noetiva_pg_data:
+  noetiva_redis_data:

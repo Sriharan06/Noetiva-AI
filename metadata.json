@@ -1,0 +1,6 @@
+{
+  "name": "StockSense AI",
+  "description": "Indian stock market fundamental, technical, and risk analysis platform for NSE and BSE listed equities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
