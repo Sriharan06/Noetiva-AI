@@ -217,13 +217,13 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
 
   // Automotive
   {
-    nseSymbol: 'TATAMOTORS',
+    nseSymbol: 'TMPV',
     bseCode: '500570',
     isin: 'INE155A01022',
-    companyName: 'Tata Motors Limited',
+    companyName: 'Tata Motors Passenger Vehicles Limited',
     shortName: 'Tata Motors',
     sector: 'Automotive',
-    industry: 'Passenger & Commercial Vehicles',
+    industry: 'Passenger & Electric Vehicles',
     website: 'https://www.tatamotors.com',
     faceValue: 2,
     peers: ['MARUTI', 'M&M', 'BAJAJ-AUTO'],
@@ -239,7 +239,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'Passenger Vehicles',
     website: 'https://www.marutisuzuki.com',
     faceValue: 5,
-    peers: ['TATAMOTORS', 'M&M', 'BAJAJ-AUTO'],
+    peers: ['TMPV', 'M&M', 'BAJAJ-AUTO'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -252,7 +252,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'Automobiles & Farm Equipment',
     website: 'https://www.mahindra.com',
     faceValue: 5,
-    peers: ['TATAMOTORS', 'MARUTI', 'BAJAJ-AUTO'],
+    peers: ['TMPV', 'MARUTI', 'BAJAJ-AUTO'],
     exchangeSupported: ['NSE', 'BSE'],
   },
   {
@@ -265,7 +265,7 @@ export const NSE_BSE_CATALOGUE: IndianCompanyListing[] = [
     industry: 'Two & Three Wheelers',
     website: 'https://www.bajajauto.com',
     faceValue: 10,
-    peers: ['TATAMOTORS', 'MARUTI', 'M&M'],
+    peers: ['TMPV', 'MARUTI', 'M&M'],
     exchangeSupported: ['NSE', 'BSE'],
   },
 
@@ -476,7 +476,7 @@ const SECTOR_DEFAULT_PEERS: Record<IndianCompanyListing['sector'], string[]> = {
   'IT Services': ['TCS', 'INFY', 'HCLTECH', 'WIPRO'],
   'Banking & Finance': ['HDFCBANK', 'ICICIBANK', 'SBIN', 'BAJFINANCE'],
   'Energy & Utilities': ['RELIANCE', 'NTPC', 'ONGC', 'POWERGRID'],
-  Automotive: ['MARUTI', 'M&M', 'TATAMOTORS', 'BAJAJ-AUTO'],
+  Automotive: ['MARUTI', 'M&M', 'TMPV', 'BAJAJ-AUTO'],
   FMCG: ['ITC', 'HINDUNILVR', 'NESTLEIND', 'BRITANNIA'],
   'Industrials & Infrastructure': ['LT', 'ULTRACEMCO', 'ADANIPORTS'],
   Pharmaceuticals: ['SUNPHARMA', 'DRREDDY', 'CIPLA'],
@@ -1117,4 +1117,98 @@ export async function searchIndianListingsAsync(query: string): Promise<{
   }
 
   return { results: localResults };
+}
+
+export interface DirectoryListingItem extends IndianCompanyListing {
+  isNifty500: boolean;
+}
+
+export function getDirectoryListings(options?: {
+  scope?: 'nifty500' | 'all';
+  sector?: string;
+  q?: string;
+  page?: number;
+  limit?: number;
+}): {
+  items: DirectoryListingItem[];
+  totalFiltered: number;
+  totalCatalogueCount: number;
+  nifty500Count: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  sectors: Array<{ sector: string; count: number }>;
+} {
+  const scope = options?.scope === 'all' ? 'all' : 'nifty500';
+  const sectorFilter = (options?.sector || '').trim();
+  const q = (options?.q || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(50, Number(options?.limit) || 25));
+
+  const curatedRank = new Map<string, number>();
+  NSE_BSE_CATALOGUE.forEach((c, idx) => curatedRank.set(c.nseSymbol, idx));
+
+  const scopeItems: IndianCompanyListing[] = [];
+  let nifty500Count = 0;
+
+  for (const item of directoryBySymbol.values()) {
+    const isN500 = nifty500Symbols.has(item.nseSymbol);
+    if (isN500) nifty500Count++;
+    if (scope === 'nifty500' && !isN500) continue;
+    scopeItems.push(item);
+  }
+
+  const sectorCounts = new Map<string, number>();
+  for (const item of scopeItems) {
+    sectorCounts.set(item.sector, (sectorCounts.get(item.sector) || 0) + 1);
+  }
+  const sectors = Array.from(sectorCounts.entries())
+    .map(([sector, count]) => ({ sector, count }))
+    .sort((a, b) => b.count - a.count || a.sector.localeCompare(b.sector));
+
+  const filtered = scopeItems.filter((item) => {
+    if (sectorFilter && sectorFilter !== 'All' && item.sector !== sectorFilter) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      item.nseSymbol.toLowerCase().includes(q) ||
+      item.companyName.toLowerCase().includes(q) ||
+      item.shortName.toLowerCase().includes(q) ||
+      item.sector.toLowerCase().includes(q) ||
+      item.industry.toLowerCase().includes(q) ||
+      (item.bseCode && item.bseCode.toLowerCase().includes(q))
+    );
+  });
+
+  filtered.sort((a, b) => {
+    const ca = curatedRank.get(a.nseSymbol);
+    const cb = curatedRank.get(b.nseSymbol);
+    if (ca !== undefined && cb !== undefined) return ca - cb;
+    if (ca !== undefined) return -1;
+    if (cb !== undefined) return 1;
+    const na = nifty500Symbols.has(a.nseSymbol) ? 0 : 1;
+    const nb = nifty500Symbols.has(b.nseSymbol) ? 0 : 1;
+    if (na !== nb) return na - nb;
+    return a.nseSymbol.localeCompare(b.nseSymbol);
+  });
+
+  const totalFiltered = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / limit));
+  const page = Math.max(1, Math.min(totalPages, Number(options?.page) || 1));
+  const start = (page - 1) * limit;
+  const items: DirectoryListingItem[] = filtered.slice(start, start + limit).map((item) => ({
+    ...item,
+    isNifty500: nifty500Symbols.has(item.nseSymbol),
+  }));
+
+  return {
+    items,
+    totalFiltered,
+    totalCatalogueCount: directoryBySymbol.size,
+    nifty500Count,
+    page,
+    limit,
+    totalPages,
+    sectors,
+  };
 }

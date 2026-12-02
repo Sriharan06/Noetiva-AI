@@ -1,7 +1,9 @@
 import {
+  BatchQuoteSummary,
   CompleteStockAnalysis,
   GeminiExplanationPayload,
   IndianCompanyListing,
+  MarketDirectoryResponse,
   OHLCVBar,
 } from '../types/stock.ts';
 
@@ -84,6 +86,36 @@ export const api = {
       )}&exchange=${exchange}`,
       { signal }
     );
+  },
+
+  getMarketDirectory(
+    params: {
+      scope?: 'nifty500' | 'all';
+      sector?: string;
+      q?: string;
+      page?: number;
+      limit?: number;
+    },
+    signal?: AbortSignal
+  ): Promise<MarketDirectoryResponse> {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.sector && params.sector !== 'All') qs.set('sector', params.sector);
+    if (params.q) qs.set('q', params.q);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    return requestJson(`/api/market/directory?${qs.toString()}`, { signal });
+  },
+
+  getBatchQuotes(
+    symbols: string[],
+    refresh = false,
+    signal?: AbortSignal
+  ): Promise<{ quotes: Record<string, BatchQuoteSummary | null>; fetchedAtIso: string }> {
+    const qs = new URLSearchParams();
+    qs.set('symbols', symbols.join(','));
+    if (refresh) qs.set('refresh', '1');
+    return requestJson(`/api/market/quotes?${qs.toString()}`, { signal });
   },
 
   getAIExplanation(

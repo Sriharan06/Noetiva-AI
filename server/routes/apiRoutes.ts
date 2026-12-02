@@ -16,7 +16,10 @@ import {
   getStockQuote,
 } from '../services/marketDataService.ts';
 import {
+  ensureIndianDirectoryLoaded,
   getCatalogueCount,
+  getDirectoryListings,
+  getListingBySymbol,
   NSE_BSE_CATALOGUE,
   searchIndianListingsAsync,
   validateIndianListing,
@@ -118,6 +121,9 @@ async function buildCompleteAnalysis(
     withSoftTimeout(getStockNews(listing), [], 2500),
   ]);
 
+  if (quote.currentPrice === null && fundData.fundamentals.currentPrice !== null) {
+    quote.currentPrice = fundData.fundamentals.currentPrice;
+  }
   if (quote.marketCap === null && fundData.fundamentals.marketCap !== null) {
     quote.marketCap = fundData.fundamentals.marketCap;
   }
@@ -202,12 +208,75 @@ apiRouter.get('/stocks/search', async (req, res) => {
   });
 });
 
+apiRouter.get('/market/directory', async (req, res) => {
+  try {
+    await ensureIndianDirectoryLoaded();
+    const scope = req.query.scope === 'all' ? 'all' : 'nifty500';
+    const sector = typeof req.query.sector === 'string' ? req.query.sector : '';
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 25;
+
+    const payload = getDirectoryListings({ scope, sector, q, page, limit });
+    res.json(payload);
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || 'Unable to load NSE/BSE company directory' });
+  }
+});
+
+apiRouter.get('/market/quotes', async (req, res) => {
+  try {
+    await ensureIndianDirectoryLoaded();
+    const rawSymbols = typeof req.query.symbols === 'string' ? req.query.symbols : '';
+    const symbols = rawSymbols
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+      .slice(0, 50);
+
+    const forceRefresh = req.query.refresh === '1';
+    const entries = await Promise.all(
+      symbols.map(async (sym) => {
+        const listing = getListingBySymbol(sym);
+        if (!listing) return [sym, null] as const;
+        const ex: 'NSE' | 'BSE' = listing.exchangeSupported.includes('NSE') ? 'NSE' : 'BSE';
+        try {
+          const quote = await getStockQuote(listing, ex, forceRefresh);
+          return [
+            sym,
+            {
+              currentPrice: quote.currentPrice,
+              priceChange: quote.priceChange,
+              percentChange: quote.percentChange,
+              previousClose: quote.previousClose,
+              exchange: quote.exchange,
+              tradingDateIst: quote.freshness.tradingDateIst,
+              freshnessLabel: quote.freshness.freshnessLabel,
+              provider: quote.freshness.provider,
+            },
+          ] as const;
+        } catch {
+          return [sym, null] as const;
+        }
+      })
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      quotes: Object.fromEntries(entries),
+      fetchedAtIso: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || 'Unable to fetch batch market quotes' });
+  }
+});
+
 apiRouter.get('/market/overview', async (_req, res) => {
   try {
     const [indices, topStocks] = await Promise.all([
       getIndianMarketIndices(),
       Promise.all(
-        ['WIPRO', 'TCS', 'INFY', 'HDFCBANK', 'ICICIBANK', 'RELIANCE', 'TATAMOTORS', 'ITC', 'LT', 'SUNPHARMA'].map(
+        ['WIPRO', 'TCS', 'INFY', 'HDFCBANK', 'ICICIBANK', 'RELIANCE', 'TMPV', 'ITC', 'LT', 'SUNPHARMA'].map(
           async (sym) => {
             const v = validateIndianListing(sym);
             if (!v.listing) return null;

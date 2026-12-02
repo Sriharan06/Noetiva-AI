@@ -164,13 +164,19 @@ export async function getStockHistory(
     const fetchRange = safeRange === '3y' ? '5y' : safeRange;
     const interval = safeRange === '10y' || safeRange === 'max' ? '1wk' : '1d';
 
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-      yahooSymbol
-    )}?range=${fetchRange}&interval=${interval}&includeAdjustedClose=true`;
+    const candidates: Array<{ sym: string; ex: 'NSE' | 'BSE' }> = [{ sym: yahooSymbol, ex: exchange }];
+    if (exchange === 'NSE') {
+      candidates.push({ sym: `${listing.bseCode || listing.nseSymbol}.BO`, ex: 'BSE' });
+    }
 
-    try {
-      const res = await fetchWithRetry(url);
-      if (res.ok) {
+    for (const candidate of candidates) {
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+        candidate.sym
+      )}?range=${fetchRange}&interval=${interval}&includeAdjustedClose=true`;
+
+      try {
+        const res = await fetchWithRetry(url);
+        if (!res.ok) continue;
         const json = (await res.json()) as {
           chart?: {
             result?: Array<{
@@ -187,74 +193,73 @@ export async function getStockHistory(
                 adjclose?: Array<{ adjclose?: Array<number | null> }>;
               };
             }>;
-            error?: { description?: string };
           };
         };
 
         const result = json.chart?.result?.[0];
-        if (result?.timestamp && result.indicators?.quote?.[0]) {
-          const timestamps = result.timestamp;
-          const quote = result.indicators.quote[0];
-          const adj = result.indicators.adjclose?.[0]?.adjclose;
+        if (!result?.timestamp || !result.indicators?.quote?.[0]) continue;
 
-          let bars: OHLCVBar[] = [];
-          for (let i = 0; i < timestamps.length; i++) {
-            const close = quote.close?.[i];
-            const open = quote.open?.[i];
-            const high = quote.high?.[i];
-            const low = quote.low?.[i];
-            const volume = quote.volume?.[i];
+        const timestamps = result.timestamp;
+        const quote = result.indicators.quote[0];
+        const adj = result.indicators.adjclose?.[0]?.adjclose;
 
-            if (
-              close === null ||
-              close === undefined ||
-              open === null ||
-              open === undefined ||
-              high === null ||
-              high === undefined ||
-              low === null ||
-              low === undefined
-            ) {
-              continue;
-            }
+        let bars: OHLCVBar[] = [];
+        for (let i = 0; i < timestamps.length; i++) {
+          const close = quote.close?.[i];
+          const open = quote.open?.[i];
+          const high = quote.high?.[i];
+          const low = quote.low?.[i];
+          const volume = quote.volume?.[i];
 
-            const ts = timestamps[i];
-            const date = new Date(ts * 1000).toISOString().slice(0, 10);
-            bars.push({
-              date,
-              timestamp: ts,
-              open: Number(open.toFixed(2)),
-              high: Number(high.toFixed(2)),
-              low: Number(low.toFixed(2)),
-              close: Number(close.toFixed(2)),
-              volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : 0,
-              adjClose: typeof adj?.[i] === 'number' ? Number((adj[i] as number).toFixed(2)) : undefined,
-            });
+          if (
+            close === null ||
+            close === undefined ||
+            open === null ||
+            open === undefined ||
+            high === null ||
+            high === undefined ||
+            low === null ||
+            low === undefined
+          ) {
+            continue;
           }
 
-          if (safeRange === '3y' && bars.length > 0) {
-            const threeYearsAgo = Date.now() / 1000 - 3 * 365.25 * 86400;
-            bars = bars.filter((b) => b.timestamp >= threeYearsAgo);
-          }
-
-          if (bars.length > 0) {
-            const provider = `Yahoo Finance (${exchange} Market Feed)`;
-            const meta = result.meta || {};
-            marketCache.set(cacheKey, { bars, meta, provider }, CACHE_TTL.HISTORY);
-
-            return {
-              bars,
-              meta,
-              requestedRange: safeRange,
-              rangeNote: getRangeLimitationNote(safeRange, bars),
-              provider,
-              cacheHit: false,
-            };
-          }
+          const ts = timestamps[i];
+          const date = new Date(ts * 1000).toISOString().slice(0, 10);
+          bars.push({
+            date,
+            timestamp: ts,
+            open: Number(open.toFixed(2)),
+            high: Number(high.toFixed(2)),
+            low: Number(low.toFixed(2)),
+            close: Number(close.toFixed(2)),
+            volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : 0,
+            adjClose: typeof adj?.[i] === 'number' ? Number((adj[i] as number).toFixed(2)) : undefined,
+          });
         }
+
+        if (safeRange === '3y' && bars.length > 0) {
+          const threeYearsAgo = Date.now() / 1000 - 3 * 365.25 * 86400;
+          bars = bars.filter((b) => b.timestamp >= threeYearsAgo);
+        }
+
+        if (bars.length > 0) {
+          const provider = `Yahoo Finance (${candidate.ex} Market Feed)`;
+          const meta = result.meta || {};
+          marketCache.set(cacheKey, { bars, meta, provider }, CACHE_TTL.HISTORY);
+
+          return {
+            bars,
+            meta,
+            requestedRange: safeRange,
+            rangeNote: getRangeLimitationNote(safeRange, bars),
+            provider,
+            cacheHit: false,
+          };
+        }
+      } catch {
+        // Try next candidate
       }
-    } catch {
-      // Fallback to Alpha Vantage historical series below
     }
 
     if (isAlphaVantageAvailable()) {
@@ -303,6 +308,82 @@ function getRangeLimitationNote(range: string, bars: OHLCVBar[]): string | null 
   return null;
 }
 
+async function fetchYahooChartQuote(
+  targetYahooSymbol: string
+): Promise<{
+  meta: Record<string, unknown>;
+  closes: number[];
+  used1d: boolean;
+  currentPrice: number | null;
+}> {
+  let meta: Record<string, unknown> = {};
+  let closes: number[] = [];
+  let used1d = false;
+
+  try {
+    const liveUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+      targetYahooSymbol
+    )}?range=1d&interval=1m`;
+    const liveRes = await fetchWithRetry(liveUrl, {}, 1, 4000);
+    if (liveRes.ok) {
+      const liveJson = (await liveRes.json()) as {
+        chart?: {
+          result?: Array<{
+            meta?: Record<string, unknown>;
+            indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+          }>;
+        };
+      };
+      const liveResult = liveJson.chart?.result?.[0];
+      if (liveResult?.meta && typeof liveResult.meta.regularMarketPrice === 'number') {
+        meta = liveResult.meta;
+        closes = (liveResult.indicators?.quote?.[0]?.close || []).filter(
+          (c): c is number => typeof c === 'number' && Number.isFinite(c)
+        );
+        used1d = true;
+      }
+    }
+  } catch {
+    // Fallback to 5d daily endpoint below
+  }
+
+  if (!used1d) {
+    try {
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+        targetYahooSymbol
+      )}?range=5d&interval=1d`;
+      const res = await fetchWithRetry(url, {}, 1, 4000);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: Record<string, unknown>;
+              indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+            }>;
+          };
+        };
+
+        const result = json.chart?.result?.[0];
+        meta = result?.meta || {};
+        closes = (result?.indicators?.quote?.[0]?.close || []).filter(
+          (c): c is number => typeof c === 'number' && Number.isFinite(c)
+        );
+      }
+    } catch {
+      // Handled by caller
+    }
+  }
+
+  const currentPrice =
+    typeof meta.regularMarketPrice === 'number'
+      ? meta.regularMarketPrice
+      : closes.length > 0
+      ? closes[closes.length - 1]
+      : null;
+
+  return { meta, closes, used1d, currentPrice };
+}
+
 export async function getStockQuote(
   listing: IndianCompanyListing,
   exchange: 'NSE' | 'BSE' = 'NSE',
@@ -330,74 +411,26 @@ export async function getStockQuote(
   }
 
   return withSingleFlight(forceRefresh ? `${cacheKey}:refresh` : cacheKey, async () => {
-    let meta: Record<string, unknown> = {};
-    let closes: number[] = [];
-    let used1d = false;
+    let resolvedExchange: 'NSE' | 'BSE' = exchange;
+    let chart = await fetchYahooChartQuote(yahooSymbol);
 
-    try {
-      const liveUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-        yahooSymbol
-      )}?range=1d&interval=1m`;
-      const liveRes = await fetchWithRetry(liveUrl, {}, 2, 4500);
-      if (liveRes.ok) {
-        const liveJson = (await liveRes.json()) as {
-          chart?: {
-            result?: Array<{
-              meta?: Record<string, unknown>;
-              indicators?: { quote?: Array<{ close?: Array<number | null> }> };
-            }>;
-          };
-        };
-        const liveResult = liveJson.chart?.result?.[0];
-        if (liveResult?.meta && typeof liveResult.meta.regularMarketPrice === 'number') {
-          meta = liveResult.meta;
-          closes = (liveResult.indicators?.quote?.[0]?.close || []).filter(
-            (c): c is number => typeof c === 'number' && Number.isFinite(c)
-          );
-          used1d = true;
-        }
+    if (chart.currentPrice === null && exchange === 'NSE') {
+      const bseTargets = [`${listing.nseSymbol}.BO`];
+      if (listing.bseCode && listing.bseCode !== listing.nseSymbol) {
+        bseTargets.push(`${listing.bseCode}.BO`);
       }
-    } catch {
-      // Fallback to 5d daily endpoint below
-    }
-
-    if (!used1d) {
-      try {
-        const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-          yahooSymbol
-        )}?range=5d&interval=1d`;
-        const res = await fetchWithRetry(url, {}, 2, 4500);
-        if (res.ok) {
-          const json = (await res.json()) as {
-            chart?: {
-              result?: Array<{
-                meta?: Record<string, unknown>;
-                indicators?: {
-                  quote?: Array<{
-                    close?: Array<number | null>;
-                  }>;
-                };
-              }>;
-            };
-          };
-
-          const result = json.chart?.result?.[0];
-          meta = result?.meta || {};
-          closes = (result?.indicators?.quote?.[0]?.close || []).filter(
-            (c): c is number => typeof c === 'number' && Number.isFinite(c)
-          );
+      for (const bseSym of bseTargets) {
+        const bseChart = await fetchYahooChartQuote(bseSym);
+        if (bseChart.currentPrice !== null) {
+          chart = bseChart;
+          resolvedExchange = 'BSE';
+          break;
         }
-      } catch {
-        // Fallback to Alpha Vantage below
       }
     }
 
-    let currentPrice =
-      typeof meta.regularMarketPrice === 'number'
-        ? meta.regularMarketPrice
-        : closes.length > 0
-        ? closes[closes.length - 1]
-        : null;
+    const { meta, closes, used1d } = chart;
+    let currentPrice = chart.currentPrice;
 
     if (currentPrice === null && isAlphaVantageAvailable()) {
       const avQuote = await fetchAlphaVantageQuote(listing.nseSymbol);
@@ -462,14 +495,14 @@ export async function getStockQuote(
         ? Number(((priceChange / previousClose) * 100).toFixed(2))
         : null;
 
-    const provider = `Yahoo Finance (${exchange})`;
-    const fallbackUsed = false;
+    const provider = `Yahoo Finance (${resolvedExchange})`;
+    const fallbackUsed = resolvedExchange !== exchange;
 
     const quoteObj: StockQuote = {
       symbol: listing.nseSymbol,
       bseCode: listing.bseCode,
       companyName: listing.companyName,
-      exchange,
+      exchange: resolvedExchange,
       currency: 'INR',
       currentPrice,
       previousClose,

@@ -21,6 +21,29 @@ export interface IndianCompanyListing {
   faceValue: number;
   peers: string[];
   exchangeSupported: ('NSE' | 'BSE')[];
+  isNifty500?: boolean;
+}
+
+export interface MarketDirectoryResponse {
+  items: IndianCompanyListing[];
+  totalFiltered: number;
+  totalCatalogueCount: number;
+  nifty500Count: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  sectors: Array<{ sector: string; count: number }>;
+}
+
+export interface BatchQuoteSummary {
+  currentPrice: number | null;
+  priceChange: number | null;
+  percentChange: number | null;
+  previousClose: number | null;
+  exchange: string;
+  tradingDateIst: string;
+  freshnessLabel: string;
+  provider: string;
 }
 
 export interface OHLCVBar {
