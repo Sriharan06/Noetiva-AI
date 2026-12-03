@@ -15,7 +15,7 @@ export default function AboutPage() {
           Scoring Formula & Recommendation Thresholds
         </h2>
         <div className="rounded-md border border-slate-200 bg-slate-50 p-4 font-mono text-xs text-slate-800">
-          Overall Score = (Fundamental Score × 0.60) + (Technical Score × 0.40)
+          Overall Score = (Fundamental × 51%) + (Technical × 34%) + (Market Sentiment × 15%)
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">

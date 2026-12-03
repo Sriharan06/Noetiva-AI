@@ -188,3 +188,118 @@ test('Screener HTML parser extracts key fundamentals and annual statements', () 
   assert.equal(parsed.statements.annual.length, 2);
   assert.equal(parsed.statements.annual[0].periodEnd, 'Mar 2026');
 });
+
+test('Recommendation thresholds enforce 68-100 BUY (Fund>=62, Tech>=60), 50-67 HOLD (65 is HOLD), 0-49 AVOID', () => {
+  const listing = validateIndianListing('TCS').listing!;
+  const quote: StockQuote = {
+    symbol: 'TCS',
+    bseCode: '532540',
+    companyName: 'Tata Consultancy Services Limited',
+    exchange: 'NSE',
+    currency: 'INR',
+    currentPrice: 2500,
+    previousClose: 2500,
+    priceChange: 0,
+    percentChange: 0,
+    dayHigh: 2520,
+    dayLow: 2480,
+    fiftyTwoWeekHigh: 3200,
+    fiftyTwoWeekLow: 2000,
+    volume: 1_000_000,
+    marketCap: 9e12,
+    freshness: {
+      provider: 'Test',
+      fallbackUsed: false,
+      freshnessLabel: 'Live Market Feed',
+      tradingTimestampIso: new Date().toISOString(),
+      tradingDateIst: '03 Dec 2026 IST',
+      fetchedAtIso: new Date().toISOString(),
+      cacheHit: false,
+      cacheTtlSeconds: 10,
+      disclaimer: 'Test',
+    },
+  };
+
+  const fullRaw: RawFundamentals = {
+    marketCap: 9e12,
+    currentPrice: 2500,
+    fiftyTwoWeekHigh: 3200,
+    fiftyTwoWeekLow: 2000,
+    trailingPE: 20,
+    forwardPE: 19,
+    priceToBook: 6,
+    bookValuePerShare: 400,
+    dividendYieldPct: 2.0,
+    roePct: 35,
+    rocePct: 45,
+    debtToEquity: 0.1,
+    currentRatio: 2.5,
+    quickRatio: 2.2,
+    eps: 125,
+    revenueGrowthPct: 12,
+    netProfitGrowthPct: 14,
+    operatingMarginPct: 25,
+    netProfitMarginPct: 18,
+    interestCoverage: 40,
+    freeCashFlow: 4e11,
+    operatingCashFlow: 4.5e11,
+    totalRevenue: 2.5e12,
+    totalDebt: 9e10,
+    totalCash: 3e11,
+    ebitda: 6.5e11,
+    evToEbitda: 14,
+    faceValue: 1,
+    dataPeriod: 'TTM',
+    provider: 'Test',
+  };
+
+  const bars: OHLCVBar[] = Array.from({ length: 220 }, (_, i) => ({
+    date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+    timestamp: 1700000000 + i * 86400,
+    open: 2000 + i * 2,
+    high: 2020 + i * 2,
+    low: 1990 + i * 2,
+    close: 2010 + i * 2,
+    volume: 1_000_000,
+  }));
+
+  const fundamentals = analyzeFundamentals(listing, quote, fullRaw);
+  const technicals = analyzeTechnicals(bars);
+  const baseScores = calculateDeterministicScores(fundamentals, technicals, undefined, undefined, { quote });
+
+  assert.equal(baseScores.thresholds.buyMin, 68);
+  assert.equal(baseScores.thresholds.holdMin, 50);
+
+  const hold65 = buildRecommendation({
+    listing,
+    quote,
+    rawFundamentals: fullRaw,
+    fundamentals,
+    technicals,
+    scores: { ...baseScores, fundamentalScore: 70, technicalScore: 62, overallScore: 65 },
+    bars,
+  });
+  assert.equal(hold65.verdict, 'HOLD');
+
+  const buy68 = buildRecommendation({
+    listing,
+    quote,
+    rawFundamentals: fullRaw,
+    fundamentals,
+    technicals,
+    scores: { ...baseScores, fundamentalScore: 62, technicalScore: 60, overallScore: 68 },
+    bars,
+  });
+  assert.equal(buy68.verdict, 'BUY');
+
+  const avoid49 = buildRecommendation({
+    listing,
+    quote,
+    rawFundamentals: fullRaw,
+    fundamentals,
+    technicals,
+    scores: { ...baseScores, fundamentalScore: 50, technicalScore: 48, overallScore: 49 },
+    bars,
+  });
+  assert.equal(avoid49.verdict, 'AVOID');
+});

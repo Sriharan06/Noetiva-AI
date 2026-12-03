@@ -222,28 +222,24 @@ export function buildRecommendation(params: {
     (scores.technicalScore < 42 &&
       ((ret3mPct !== null && ret3mPct <= -5) ||
         (priceVsSma200Pct !== null && priceVsSma200Pct <= -8))) ||
-    (ret1yPct !== null &&
-      ret1yPct <= -20 &&
-      scores.technicalScore < 48 &&
-      scores.fundamentalScore < 75);
+    (ret1yPct !== null && ret1yPct <= -20 && scores.technicalScore < 55);
 
   const earningsContractionRisk =
     patGrowth !== null &&
     patGrowth <= -12 &&
     ((pe !== null && pe >= 28) ||
-      scores.technicalScore < 55 ||
+      scores.technicalScore < 60 ||
       (ret1yPct !== null && ret1yPct <= -8));
 
   const buyDisqualifiers: string[] = [];
-  if (scores.fundamentalScore < 58) {
+  if (scores.fundamentalScore < 62) {
     buyDisqualifiers.push(
-      `Fundamental Score (${scores.fundamentalScore}/100) is below the 58/100 minimum needed for a BUY.`
+      `Fundamental Score (${scores.fundamentalScore}/100) is below the 62/100 minimum needed for a high-conviction BUY.`
     );
   }
-  const minTechForBuy = scores.fundamentalScore >= 75 ? 55 : 58;
-  if (scores.technicalScore < minTechForBuy) {
+  if (scores.technicalScore < 60) {
     buyDisqualifiers.push(
-      `Technical trend is not yet supportive (${scores.technicalScore}/100 < ${minTechForBuy}/100) — avoid buying before momentum confirms.`
+      `Technical trend is not yet supportive (${scores.technicalScore}/100 < 60/100) — avoid buying before momentum confirms.`
     );
   }
   if (patGrowth !== null && patGrowth < -5 && !(revGrowth !== null && revGrowth >= 15 && scores.technicalScore >= 75)) {
@@ -510,7 +506,7 @@ export function buildRecommendation(params: {
     );
   } else if (verdict === 'HOLD') {
     whatCouldChange.push(
-      `An upgrade to BUY requires Overall Score >= ${thresholds.buyMin}/100 with Fundamental >= 58, supportive Technical trend, and positive earnings trajectory.`
+      `An upgrade to BUY requires Overall Score >= ${thresholds.buyMin}/100 with both Fundamental >= 62 and Technical >= 60 plus positive earnings trajectory.`
     );
     whatCouldChange.push(
       `A downgrade to AVOID will trigger if earnings contract sharply or price breaks down below key support (${outlook.keySupport !== null ? `₹${outlook.keySupport.toLocaleString('en-IN')}` : 'SMA 50/200'}).`
